@@ -1,0 +1,34 @@
+id = "qujunxian.threxo"
+name = "Threxo Zip"
+version = "0.1.0"
+description = "Compress files or folders into ZIP archives and extract archives in the project view. Uses the system tar (bsdtar/libarchive) and requires the process:tar capability."
+authors = ["qujunxian"]
+license = "MIT"
+categories = ["tools"]
+engines.openidea = "^1.23"
+wasm = "dist/plugin.wasm"
+icon = "icon.svg"
+icon-dark = "icon-dark.svg"
+
+[capabilities]
+required = ["project.read", "process:tar"]
+
+[[contributes.commands]]
+id = "compress"
+title = "Threxo: Compress to ZIP"
+category = "Threxo"
+icon = "icon.svg"
+
+[[contributes.commands]]
+id = "extract"
+title = "Threxo: Extract Here"
+category = "Threxo"
+icon = "icon.svg"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "compress"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "extract"

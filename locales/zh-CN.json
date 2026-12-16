@@ -1,0 +1,5 @@
+{
+  "Threxo: Compress to ZIP": "Threxo：压缩为 ZIP",
+  "Threxo: Extract Here": "Threxo：解压到当前目录",
+  "Compress files or folders into ZIP archives and extract archives in the project view. Uses the system tar (bsdtar/libarchive) and requires the process:tar capability.": "在项目视图右键压缩为 ZIP，或将压缩包解压到当前目录。使用系统 tar（bsdtar/libarchive），需要 process:tar 权限。"
+}
