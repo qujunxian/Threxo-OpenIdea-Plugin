@@ -29,6 +29,8 @@
 
 `process:` 是高风险权限，首次启用插件时 OpenIDEA 会要求确认。插件没有声明 `project.write`，压缩包和解压文件由 `tar` 进程写入。`process:` 只在受信任项目中运行，打开项目时请选择信任。
 
+为什么必须使用 `process:tar`：OpenIDEA 的项目文件 API 只能写入 UTF-8 文本，无法在项目内创建或修改二进制 ZIP；本插件用系统 bsdtar/libarchive 完成归档读写，不下载或执行任何额外程序。`tar` 在授权时由 IDE 按路径和内容哈希固定，替换后需要重新授权。
+
 ## 环境要求
 
 - OpenIDEA 0.1.60 或更新版本（插件 API `^1.23`）
