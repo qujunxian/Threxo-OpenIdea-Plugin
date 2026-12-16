@@ -234,6 +234,8 @@ fn compress(ctx: &Invocation) -> Result<Option<String>, Error> {
         ));
     }
 
+    ensure_bsdtar(&project)?;
+
     let mut args: Vec<String> = JUNK_EXCLUDES.iter().map(|arg| (*arg).to_owned()).collect();
     args.push("-a".to_owned());
     args.push("-c".to_owned());
@@ -304,6 +306,8 @@ fn extract(ctx: &Invocation) -> Result<Option<String>, Error> {
     }
     archives.sort();
     archives.dedup();
+
+    ensure_bsdtar(&project)?;
 
     let task = host::begin_task(&tr("正在解压", "Extracting"), true);
     let total = archives.len() as u32;
@@ -412,6 +416,21 @@ fn extract(ctx: &Invocation) -> Result<Option<String>, Error> {
 }
 
 // ------------------------------------------------------------------ 宿主进程
+
+/// Linux 上 `libarchive-tools` 只提供 `/usr/bin/bsdtar`，`tar` 往往仍是 GNU tar；
+/// GNU tar 不认识 ZIP，直接调用会得到含糊的报错。先确认宿主批准的 `tar` 是 bsdtar。
+fn ensure_bsdtar(project: &Project) -> Result<(), Error> {
+    let command = Command::new("tar").arg("--version");
+    let output = host::run_captured(&command, Some(project), None, None).map_err(start_error)?;
+    let text = format!("{}\n{}", output.stdout, output.stderr).to_ascii_lowercase();
+    if output.status == Some(0) && (text.contains("bsdtar") || text.contains("libarchive")) {
+        return Ok(());
+    }
+    Err(fail(
+        "当前的 tar 不是 bsdtar/libarchive，无法创建或读取 ZIP。请在 设置 › 插件 中把 process:tar 指定为 bsdtar，或让 PATH 中的 tar 指向 bsdtar（例如 sudo ln -sf /usr/bin/bsdtar /usr/local/bin/tar）。",
+        "The `tar` on this system is not bsdtar/libarchive, so ZIP archives cannot be created or extracted. Set process:tar to bsdtar in Settings › Plugins, or make `tar` on PATH point to bsdtar (e.g. sudo ln -sf /usr/bin/bsdtar /usr/local/bin/tar).",
+    ))
+}
 
 fn run_tar(
     args: &[String],
@@ -558,6 +577,7 @@ fn escape_transform(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openidea_plugin::ProcessOutput;
     use openidea_plugin::mock::MockHost;
 
     #[test]
@@ -621,6 +641,13 @@ mod tests {
     #[test]
     fn extract_rejects_a_non_archive() {
         let host = MockHost::install().with_capabilities(&["project.read", "process:tar"]);
+        host.on_process("tar", |_args, _stdin| {
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "bsdtar 3.7.4 - libarchive 3.7.4 zlib/1.3.1\n".to_owned(),
+                stderr: String::new(),
+            })
+        });
         host.add_file("/project/readme.txt", "hello");
         host.select_paths(&["/project/readme.txt"]);
         let mut plugin = Threxo;
@@ -628,5 +655,36 @@ mod tests {
             plugin.run_command("extract", &host.invocation(), None),
             Err(Error::Failed(_))
         ));
+    }
+
+    #[test]
+    fn gnu_tar_is_rejected() {
+        let host = MockHost::install().with_capabilities(&["project.read", "process:tar"]);
+        host.on_process("tar", |_args, _stdin| {
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "tar (GNU tar) 1.35\n".to_owned(),
+                stderr: String::new(),
+            })
+        });
+        let invocation = host.invocation();
+        let project = invocation.project().expect("mock project");
+        let error = ensure_bsdtar(&project).unwrap_err();
+        assert!(error.to_string().contains("bsdtar"), "{error}");
+    }
+
+    #[test]
+    fn bsdtar_is_accepted() {
+        let host = MockHost::install().with_capabilities(&["project.read", "process:tar"]);
+        host.on_process("tar", |_args, _stdin| {
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "bsdtar 3.5.3 - libarchive 3.7.4 zlib/1.2.12\n".to_owned(),
+                stderr: String::new(),
+            })
+        });
+        let invocation = host.invocation();
+        let project = invocation.project().expect("mock project");
+        assert!(ensure_bsdtar(&project).is_ok());
     }
 }

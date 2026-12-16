@@ -34,10 +34,10 @@
 ## 环境要求
 
 - OpenIDEA 0.1.60 或更新版本（插件 API `^1.23`）
-- 系统 `tar` 支持 ZIP：
-  - macOS：系统自带 bsdtar，开箱可用
+- 系统 `tar` 必须是 bsdtar（libarchive）：
+  - macOS：系统自带 `/usr/bin/tar` 即 bsdtar，开箱可用
   - Windows 10/11：系统自带 bsdtar，开箱可用
-  - Linux：需要安装 `bsdtar`/`libarchive`；GNU tar 不能创建或读取 ZIP
+  - Linux：GNU tar 不支持 ZIP，仅安装 `libarchive-tools` 不够（Debian/Ubuntu 的 `/usr/bin/tar` 仍是 GNU tar）。需要让 `process:tar` 指向 bsdtar：可以在 **设置 › 插件 › Threxo Zip** 的权限中把 `process:tar` 指定为 `/usr/bin/bsdtar`，或让 `PATH` 中的 `tar` 指向 bsdtar（例如 `sudo ln -sf /usr/bin/bsdtar /usr/local/bin/tar` 且 `/usr/local/bin` 排在 `/usr/bin` 前）。插件每次执行前都会运行 `tar --version` 校验，若不是 bsdtar 会给出明确提示并中止。
 - Rust 工具链（仅构建时需要）：edition 2024，`wasm32-wasip2` target
 
 ## 构建
@@ -87,4 +87,4 @@ icon.svg, icon-dark.svg
 
 ## 许可证
 
-本项目采用 [MIT](LICENSE) 许可证。
+本插件代码采用 [MIT](LICENSE) 许可证。插件包含由 Apache-2.0 许可的 OpenIDEA SDK 编译而成的 WebAssembly 组件：SDK 许可证全文见 [LICENSE.md](LICENSE.md)，版权声明见 [NOTICE](NOTICE)。
