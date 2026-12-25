@@ -169,6 +169,40 @@ fn unique_folder(project: &Project, parent: &Path, base: &str) -> Result<PathBuf
 
 // ------------------------------------------------------------------ 压缩
 
+/// 传给 bsdtar 的字面操作数：`./` 锚定可避免 `@archive`、`-C` 等保留开头
+/// 在创建模式下被继续解析成其他路径或选项；Unix 上保留文件名里的反斜杠等字面字符。
+fn archive_operand(relative: &Path) -> String {
+    let text = relative.to_string_lossy();
+    #[cfg(windows)]
+    let text = text.replace('\\', "/");
+    format!("./{text}")
+}
+
+fn relative_operands(sources: &[PathBuf], common: &Path) -> Vec<String> {
+    sources
+        .iter()
+        .filter_map(|source| source.strip_prefix(common).ok())
+        .map(archive_operand)
+        .collect()
+}
+
+fn compress_args(destination: &Path, common: &Path, operands: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = JUNK_EXCLUDES.iter().map(|arg| (*arg).to_owned()).collect();
+    args.push("-a".to_owned());
+    args.push("-c".to_owned());
+    args.push("-f".to_owned());
+    args.push(ps(destination));
+    args.push("-C".to_owned());
+    args.push(ps(common));
+    // 去掉操作数的 `./` 锚点，让归档内条目名与用户选择时保持一致。
+    args.push("-s".to_owned());
+    args.push(",^\\./,,g".to_owned());
+    args.push("-v".to_owned());
+    args.push("--".to_owned());
+    args.extend(operands.iter().cloned());
+    args
+}
+
 fn compress(ctx: &Invocation) -> Result<Option<String>, Error> {
     let project = ctx
         .project()
@@ -222,12 +256,8 @@ fn compress(ctx: &Invocation) -> Result<Option<String>, Error> {
     let base = if base.is_empty() { tr("Archive", "归档") } else { base };
 
     let destination = unique_archive(&project, &parent, &base)?;
-    let names: Vec<String> = sources
-        .iter()
-        .filter_map(|source| source.strip_prefix(&common).ok())
-        .map(|name| name.to_string_lossy().replace('\\', "/"))
-        .collect();
-    if names.is_empty() || names.iter().any(|name| name.is_empty()) {
+    let operands = relative_operands(&sources, &common);
+    if operands.is_empty() || operands.iter().any(|operand| operand == "./") {
         return Err(fail(
             "无法计算压缩包内的相对路径",
             "Cannot compute archive paths",
@@ -236,16 +266,7 @@ fn compress(ctx: &Invocation) -> Result<Option<String>, Error> {
 
     ensure_bsdtar(&project)?;
 
-    let mut args: Vec<String> = JUNK_EXCLUDES.iter().map(|arg| (*arg).to_owned()).collect();
-    args.push("-a".to_owned());
-    args.push("-c".to_owned());
-    args.push("-f".to_owned());
-    args.push(ps(&destination));
-    args.push("-C".to_owned());
-    args.push(ps(&common));
-    args.push("-v".to_owned());
-    args.push("--".to_owned());
-    args.extend(names);
+    let args = compress_args(&destination, &common, &operands);
 
     let task = host::begin_task(&tr("正在压缩为 ZIP", "Compressing to ZIP"), true);
     task.report(0, None, Some(&tr("正在准备…", "Preparing…")));
@@ -686,5 +707,140 @@ mod tests {
         let invocation = host.invocation();
         let project = invocation.project().expect("mock project");
         assert!(ensure_bsdtar(&project).is_ok());
+    }
+
+    fn bsdtar() -> Option<String> {
+        let output = std::process::Command::new("tar")
+            .arg("--version")
+            .output()
+            .ok()?;
+        let text = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .to_ascii_lowercase();
+        if output.status.success() && (text.contains("bsdtar") || text.contains("libarchive")) {
+            Some("tar".to_owned())
+        } else {
+            None
+        }
+    }
+
+    #[test]
+    fn archive_operands_are_anchored_and_literal() {
+        assert_eq!(archive_operand(Path::new("@secret.zip")), "./@secret.zip");
+        assert_eq!(archive_operand(Path::new("-C")), "./-C");
+        assert_eq!(
+            archive_operand(Path::new("dir/normal.txt")),
+            "./dir/normal.txt"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            archive_operand(Path::new("dir/a\\b.txt")),
+            "./dir/a\\b.txt"
+        );
+    }
+
+    #[test]
+    fn reserved_operands_only_include_the_selected_files() {
+        let Some(tar) = bsdtar() else { return };
+        let root =
+            std::env::temp_dir().join(format!("threxo-literal-operands-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        // 如果 bsdtar 把 @secret.zip 当作归档包含，就会把这些未选中的内容收进 ZIP。
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("not-selected.txt"), "NOT SELECTED").unwrap();
+        let status = std::process::Command::new(&tar)
+            .args(["-a", "-c", "-f"])
+            .arg(root.join("secret.zip"))
+            .arg("-C")
+            .arg(&outside)
+            .arg("not-selected.txt")
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let at_file = root.join("@secret.zip");
+        std::fs::write(&at_file, "selected at").unwrap();
+        let dash_dir = root.join("-C");
+        std::fs::create_dir_all(&dash_dir).unwrap();
+        std::fs::write(dash_dir.join("inside.txt"), "selected dash").unwrap();
+        let mut sources = vec![at_file, dash_dir];
+        #[cfg(unix)]
+        {
+            let backslash = root.join("a\\b.txt");
+            std::fs::write(&backslash, "selected backslash").unwrap();
+            sources.push(backslash);
+        }
+
+        let archive = root.join("out.zip");
+        let operands = relative_operands(&sources, &root);
+        let args = compress_args(&archive, &root, &operands);
+        let output = std::process::Command::new(&tar)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "bsdtar failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let listing = std::process::Command::new(&tar)
+            .arg("-tf")
+            .arg(&archive)
+            .output()
+            .unwrap();
+        assert!(listing.status.success());
+        let mut entries: Vec<String> = String::from_utf8_lossy(&listing.stdout)
+            .lines()
+            .map(str::trim_end)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect();
+        entries.sort();
+        let mut expected = vec![
+            "@secret.zip".to_owned(),
+            "-C/".to_owned(),
+            "-C/inside.txt".to_owned(),
+        ];
+        #[cfg(unix)]
+        {
+            // bsdtar 列出 ZIP 时会把反斜杠显示成路径分隔符，直接检查归档里的条目名。
+            expected.push("a/b.txt".to_owned());
+            let bytes = std::fs::read(&archive).unwrap();
+            let literal = b"a\\b.txt";
+            assert!(
+                bytes.windows(literal.len()).any(|window| window == literal),
+                "ZIP should keep the literal backslash filename"
+            );
+        }
+        expected.sort();
+        assert_eq!(entries, expected);
+
+        let extracted = root.join("extracted");
+        std::fs::create_dir_all(&extracted).unwrap();
+        let status = std::process::Command::new(&tar)
+            .arg("-xf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&extracted)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(
+            std::fs::read_to_string(extracted.join("@secret.zip")).unwrap(),
+            "selected at"
+        );
+        assert_eq!(
+            std::fs::read_to_string(extracted.join("-C").join("inside.txt")).unwrap(),
+            "selected dash"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
