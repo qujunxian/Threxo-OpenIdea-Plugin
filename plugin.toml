@@ -1,6 +1,6 @@
 id = "qujunxian.threxo"
 name = "Threxo Zip"
-version = "0.1.0"
+version = "0.1.1"
 description = "Compress files or folders into ZIP archives and extract archives in the project view. Uses the system tar (bsdtar/libarchive) and requires the process:tar capability."
 authors = ["qujunxian"]
 license = "MIT"
@@ -32,3 +32,4 @@ command = "compress"
 [[contributes.menus]]
 menu = "projectView.context"
 command = "extract"
+when = "!resourceIsDir && (resourceExtname == .zip || resourceExtname == .jar || resourceExtname == .war || resourceExtname == .ear || resourceExtname == .7z || resourceExtname == .tar || resourceExtname == .gz || resourceExtname == .tgz || resourceExtname == .bz2 || resourceExtname == .tbz || resourceExtname == .tbz2 || resourceExtname == .xz || resourceExtname == .txz || resourceExtname == .rar || resourceExtname == .ZIP || resourceExtname == .JAR || resourceExtname == .WAR || resourceExtname == .TAR)"
